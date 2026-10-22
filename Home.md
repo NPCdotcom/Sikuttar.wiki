@@ -5,7 +5,7 @@ https://sikuttar.npcdotcom.workers.dev
 
 失敗談を愚痴感覚で共有し、他人のしくじりから学べる——失敗談共有 × 集合知の Web アプリ。
 
-2026.10.18
+2026.10.22
 
 ## ◇ チーム
 
@@ -43,16 +43,16 @@ https://sikuttar.npcdotcom.workers.dev
 
 - **ダメ出しの場にしない** — 自由記述コメントは置かない。リアクションは「わかる」「参考になる」だけ
 - **晒さない** — フィード上は匿名。属性は内部保持で表示しない。BAD はシステム用で件数を公開しない
-- **学びの検索を段階導入** — いまは課金ゼロの Jaccard 類似＋テンプレ質問。Vectorize / 生成 LLM はゲート付きで後段
+- **学びの検索を段階導入** — Retriever を先に固める。いま本番は **Vectorize（意味近傍）**。質問の答え方は **テンプレ**（生成 LLM なし）。生成は費用対効果で後段
 
-MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブックマーク・個人ダッシュボード・質問（旧称・秘書）を載せている。
+MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブックマーク・個人ダッシュボード・質問を載せている。
 
 ### ▶ できること
 
 1. **投稿** — 本文必須。状況・原因は任意（愚痴のハードルを下げたまま）
 2. **フィード** — 失敗談カード。わかる / 参考になる
 3. **詳細** — 全文・リアクション・関連する失敗談
-4. **検索** — クエリに近い失敗談（D1 上の Jaccard。タグもスコアに混ぜる）
+4. **検索** — クエリに近い失敗談（Workers AI 埋め込み + Vectorize。失敗時は Jaccard）
 5. **質問** — 自由質問タブ、または投稿起点。根拠は失敗談・ブックマーク・タグからテンプレ組み立て（生成 LLM なし）
 6. **タグ / ダッシュボード** — 分類タグ、自分の投稿・ブックマーク（軽いプロフィール欄イメージ）
 7. **自分の投稿の削除** — 紐づけ済みアカウントのみ
@@ -65,9 +65,10 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 | API | Hono on Cloudflare Workers | エッジで API + 静的アセットを同一 Worker に載せる |
 | DB | Cloudflare D1 | 失敗談・リアクション・タグ・ブックマークを SQLite 互換で保持 |
 | 認証 | GitHub OAuth + Cookie セッション | ハッカソン向けに IdP を増やさず、表示は匿名のまま紐づけ |
-| 類似検索（現行） | D1 + Jaccard（カバレッジ・タグ重み） | Free のまま「他人の失敗が役立つ形で出る」を成立させる |
-| 質問（現行） | テンプレ組み立て（ADR 0002） | 根拠付きの答えを課金ゼロで出す。Workers AI チャットは呼ばない |
-| 類似検索（後段ゲート） | Vectorize 等 | Paid / 課金リスクがあるため合意までオンしない |
+| 類似検索（現行） | Workers AI `@cf/baai/bge-m3` + Vectorize（閾値付き） | 言い換え・同義でも近い失敗談を返す。弱ヒットは落とす |
+| 類似検索（フォールバック） | D1 Jaccard（表層 floor · タグ重み） | AI/Vectorize 障害時もデモが止まらない |
+| 質問（現行） | テンプレ組み立て（ADR 0002） | 根拠付きの答えを出す。Workers AI **チャット生成は呼ばない** |
+| 生成 LLM | 未搭載（段 C · ゲート閉じ） | 費用とクオリティのジレンマは Retriever を先に満たしてから判断 |
 | CI | GitHub Actions（test · build） | 品質ゲートのみ。CF への自動デプロイはしない（手動 wrangler） |
 | デプロイ | `wrangler deploy`（手動） | コミットごとに本番を動かさない境界 |
 
@@ -80,6 +81,8 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 [Cloudflare Worker = Hono API + [assets] SPA]
      │
      ├─ D1  … 投稿・反応・タグ・ブックマーク・セッション
+     ├─ Workers AI … 埋め込み（bge-m3）のみ
+     ├─ Vectorize … sikuttar-stories（意味近傍）
      └─ Secrets … GitHub OAuth Client 等（リポジトリには載せない）
 ```
 
@@ -89,17 +92,17 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
    匿名表示・限定リアクション・BAD 非可視化・自由コメントなしを、UI と API の両方で固定する。
 
 2. **Retrieval を先に、Generator は後段**  
-   講義寄りの「フル CF RAG」をそのまま目標にしない。いまは Retriever（Jaccard）＋テンプレ提示。生成 LLM / Vectorize は明示ゲートまで閉じる。
+   講義の「フル CF RAG」をそのまま目標にしない。いまは Retriever（Vectorize）＋テンプレ提示。チャット生成は明示ゲートまで閉じる。
 
-3. **課金とデモ品質を分離する**  
-   発表・デモは Cloudflare Free 経路で完結。Paid は「必要になったら」の判断用に文書だけ残す。
+3. **測ってから載せる**  
+   質問精度はロードマップ A（無料計測・floor）→ B（Vectorize）→ C（生成）。A/B は実施済み。C は未 Go。
 
 ### ⏵ 使い方・デモ
 
 1. https://sikuttar.npcdotcom.workers.dev を開く
 2. フィードで失敗談カードを眺める（本番にはシード投稿あり）
-3. **検索**に短いクエリ（例: デプロイ、OAuth、テスト）を入れて近い失敗談を見る
-4. **質問**タブで「〇〇で失敗しがちなことは？」と聞いて、根拠リンク付きのテンプレ応答を見る
+3. **検索**に短いクエリや言い換え（例: 「本番公開の直前チェックを怠った話」）を入れて近い失敗談を見る
+4. **質問**タブで聞いて、根拠リンク付きのテンプレ応答を見る（生成 AI は使っていない）
 5. GitHub でログインし、投稿・「わかる」・ブックマーク・ダッシュボードを触る
 6. 投稿詳細から関連失敗談・タグを辿る
 
@@ -107,7 +110,7 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 
 - **本文だけ投稿** — 原因なしでも愚痴として残せる
 - **わかる / 参考になる** — 共感と有用さの軸が分かれていること
-- **検索と質問** — どちらも「他人の失敗が役立つ形で出る」経路。生成っぽく見えるが中身はテンプレ＋検索
+- **言い換え検索 / 質問** — 単語一致だけでなく意味で近い失敗談が返ること
 - **BAD が見えないこと** — 公開 UI に負のスコア競争が無いこと
 
 ### ★ 技術的な見どころ
@@ -118,16 +121,15 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 - 自由記述コメントを置かないことで、糾弾スレ化を構造的に避ける
 - BAD は内部シグナルに留め、件数もプロフィールにも出さない
 
-#### 2. 無料で成立する「集合知の取り出し」
+#### 2. Retriever を段階で強くした集合知の取り出し
 
-- 意味検索の本番経路は D1 Jaccard（トークン＋タグ、短クエリ floor、本文/原因の重み）
-- 質問は関連失敗談を集め、原因優先・解決スロットなどをテンプレで埋める（ADR 0002）
-- 「RAG は LLM なしでも Retriever だけで使える」という切り分けを、課金ゼロで実装した
+- 段 A: 長文で空振りしやすい Jaccard floor を表層トークン化し、固定評価セットで計測
+- 段 B: Vectorize + 埋め込みで言い換えに対応。弱スコアは閾値で切り、無関係クエリは空に戻す
+- 質問はテンプレのまま（ADR 0002）。「RAG = Retriever が先、Generator は任意」を守っている
 
-#### 3. Cloudflare Free 一枚に閉じる構成
+#### 3. Cloudflare 上で API と SPA を一枚に閉じる
 
 - API と SPA を同一 Worker（`[assets]`）に載せる
-- Vectorize / Workers AI 生成 / Workers Paid はオンしない合意（無料優先パス）
 - デプロイは手動 `wrangler`。GitHub とは OAuth と CI だけで、自動デプロイ連携はしない
 
 #### 4. 匿名とアカウントを同時に持つ
@@ -147,10 +149,7 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 
 - 愚痴で書ける投稿面と、ダメ出しできない反応設計
 - それでも「他人のしくじり」が検索・質問で手元に戻ってくること
-- それを **Cloudflare Free のまま**、生成 LLM に頼らず成立させていること
-
-課金を積めば Vectorize や生成も載せられる設計余地はあるが、発表時点の主張はそこではない。  
-**先に心理安全性と Retriever を固めた**、というのが Sikuttar の見どころです。
+- 生成 LLM に頼らず、**心理安全性 → 計測可能な Retriever → 必要なら生成**の順で伸ばしていること
 
 ---
 
@@ -161,5 +160,6 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 | リポジトリ | https://github.com/NPCdotcom/Sikuttar |
 | 本番 | https://sikuttar.npcdotcom.workers.dev |
 | チャーター | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/design/product/charter.md |
-| 無料優先の合意 | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/free-path-decision.md |
+| 質問精度ロードマップ | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/question-quality-roadmap.md |
+| 評価記録（A/B） | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/question-quality-eval.md |
 | ADR 0002（質問はテンプレ） | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/adr/0002-secretary-qa-template-response.md |
