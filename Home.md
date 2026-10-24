@@ -168,5 +168,5 @@ MVP の芯は **投稿と閲覧**。その上に、類似検索・タグ・ブ�
 | 本番 | https://sikuttar.npcdotcom.workers.dev |
 | チャーター | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/design/product/charter.md |
 | 質問精度ロードマップ | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/question-quality-roadmap.md |
-| 評価記録（A/B） | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/question-quality-eval.md |
+| 評価記録 | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/operations/wave2/question-quality-eval.md |
 | ADR 0002（質問はテンプレ） | https://github.com/NPCdotcom/Sikuttar/blob/main/docs/adr/0002-secretary-qa-template-response.md |
